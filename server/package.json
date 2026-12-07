@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@google/genai": "^3.6.1",
     "bcrypt": "^6.0.0",
     "bullmq": "^6.7.6",
     "cloudinary": "^2.11.0",
@@ -12,6 +13,7 @@
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.5.0",
     "nodemon": "^3.1.14",
+    "pdf-parse": "^1.1.1",
     "pg": "^8.23.1"
   },
   "name": "flowforge-server",
