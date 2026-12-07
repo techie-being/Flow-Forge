@@ -1,50 +1,61 @@
-
 import { Queue } from "bullmq";
 import redisConnection from "../config/redis.js";
 
 const workerQueues = new Map();
 
 const getWorkerQueue = (workerId) => {
-    const queueName = `worker-${workerId}-queue`;
+  const queueName = `worker-${workerId}-queue`;
 
-    // Reuse an existing queue instance
-    if (workerQueues.has(queueName)) {
-        return workerQueues.get(queueName);
-    }
+  // Reuse an existing queue instance
+  if (workerQueues.has(queueName)) {
+    return workerQueues.get(queueName);
+  }
 
-    const queue = new Queue(queueName, {
-        connection: redisConnection,
-    });
+  const queue = new Queue(queueName, {
+    connection: redisConnection,
+  });
 
-    workerQueues.set(queueName, queue);
+  workerQueues.set(queueName, queue);
 
-    return queue;
+  return queue;
 };
 
 // Add a task to the selected worker's queue
-const addJobToWorker = async (workerId, taskId) => {
-    const queue = getWorkerQueue(workerId);
+const addJobToWorker = async (workerId, taskId, priority) => {
+  const queue = getWorkerQueue(workerId);
 
-    return await queue.add(
-        "process-task",
-        { taskId },
-        {
-            jobId: `task-${taskId}`,
-        }
-    );
+  const priorityMap = {
+    high: 1,
+    medium: 5,
+    low: 10,
+  };
+
+  return await queue.add(
+    "process-task",
+    { taskId },
+    {
+      jobId: `task-${taskId}`,
+      priority: priorityMap[priority] || 5,
+
+      // Retry the task up to 3 times
+      attempts: 3,
+
+      // Wait longer between repeated failures
+      backoff: {
+        type: "exponential",
+        delay: 1000,
+      },
+    },
+  );
 };
 
 // Close all worker queues
 const closeWorkerQueues = async () => {
-    for (const queue of workerQueues.values()) {
-        await queue.close();
-    }
+  for (const queue of workerQueues.values()) {
+    await queue.close();
+  }
 
-    workerQueues.clear();
+  workerQueues.clear();
 };
 
-export {
-    getWorkerQueue,
-    addJobToWorker,
-    closeWorkerQueues,
-};
+export { getWorkerQueue, addJobToWorker, closeWorkerQueues };
