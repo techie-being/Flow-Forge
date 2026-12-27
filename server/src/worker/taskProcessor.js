@@ -70,7 +70,9 @@ ${sectionText}`,
   }
 
   // Download the PDF.
-  const response = await fetch(task.file_url);
+  const response = await fetch(task.file_url, {
+    signal: AbortSignal.timeout(30000),
+  });
 
   if (!response.ok) {
     throw new Error(`Failed to download PDF: ${response.status}`);

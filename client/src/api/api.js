@@ -1,6 +1,6 @@
 // All FlowForge backend calls live here. Cookies (accessToken / refreshToken) are
 // HTTP-only, so every request uses credentials: "include".
-const BASE = (import.meta.env.VITE_API_BASE || "/api/v1").replace(/\/$/, "");
+const BASE = (import.meta.env.VITE_API_BASE_URL || "/api/v1").replace(/\/$/, "");
 
 export class ApiError extends Error {
   constructor(message, status, body) {

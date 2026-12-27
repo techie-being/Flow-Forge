@@ -25,7 +25,8 @@
     "start": "node index.js",
     "dev": "nodemon index.js",
     "workers": "node src/worker/workerManager.js",
-    "orchestrator": "node src/orchestrator/orchestratorProcess.js"
+    "orchestrator": "node src/orchestrator/orchestratorProcess.js",
+    "test": "node --test tests/*.test.js"
   },
   "keywords": [],
   "author": "Rakesh",

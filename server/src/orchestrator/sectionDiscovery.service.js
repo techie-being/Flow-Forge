@@ -11,7 +11,9 @@ const discoverPdfSections = async (fileUrl) => {
   }
 
   // 1. Download the parent PDF
-  const response = await fetch(fileUrl);
+  const response = await fetch(fileUrl, {
+    signal: AbortSignal.timeout(30000),
+  });
 
   if (!response.ok) {
     throw new Error(`Failed to download PDF: ${response.status}`);

@@ -1,4 +1,4 @@
-import { Worker, UnrecoverableError } from "bullmq";
+import { Worker, UnrecoverableError, DelayedError } from "bullmq";
 import { pool } from "../db/db.js";
 import workerRedis from "../config/workerRedis.js";
 import classifyTask from "./taskClassifier.js";
@@ -8,9 +8,12 @@ import discoverPdfSections from "./sectionDiscovery.service.js";
 import createSectionSubtasks from "./subtask.service.js";
 import dispatchPendingSubtasks from "./subtaskDispatcher.service.js";
 
+const WORKER_WAIT_DELAY_MS = 3000;
+const WORKER_WAIT_TIMEOUT_MS = 2 * 60 * 1000;
+
 const taskOrchestrator = new Worker(
   "task-queue",
-  async (job) => {
+  async (job, token) => {
     const { taskId } = job.data;
 
     console.log(`Orchestrator received task: ${taskId}`);
@@ -65,7 +68,7 @@ const taskOrchestrator = new Worker(
       // First classification: call Gemini.
       const analysis = await classifyTask(task.description);
 
-      console.log(`Task ${task.id} analysis:`, {
+      console.log(`Task ${taskId} analysis:`, {
         taskType: analysis.taskType,
         priority: analysis.priority,
         complexity: analysis.complexity,
@@ -107,7 +110,7 @@ const taskOrchestrator = new Worker(
       );
     }
 
-    // Step 3: Automatically decompose section-summarization requests
+    // Step 3: Automatically decompose section-summarization requests when >= 2 sections exist
     const requestsSectionSummaries =
       taskType === "summarization" && isDecomposable;
 
@@ -115,7 +118,9 @@ const taskOrchestrator = new Worker(
       console.log(`Task ${taskId}: Starting section-based decomposition`);
 
       if (!task.file_url) {
-        throw new Error("PDF file URL is missing for section decomposition");
+        throw new UnrecoverableError(
+          "PDF file URL is missing for section decomposition",
+        );
       }
 
       // Discover actual sections from the PDF
@@ -125,54 +130,85 @@ const taskOrchestrator = new Worker(
         `Task ${taskId}: Discovered ${discovery.sections.length} sections`,
       );
 
-      // Create child tasks with section-specific payloads
-      const childTasks = await createSectionSubtasks(
-        taskId,
-        discovery.sections,
+      if (discovery.sections.length >= 2) {
+        // Create child tasks with section-specific payloads
+        const childTasks = await createSectionSubtasks(
+          taskId,
+          discovery.sections,
+        );
+
+        // Ensure the parent reflects the decomposition decision
+        await pool.query(
+          `UPDATE tasks
+           SET is_decomposable = TRUE,
+               status = 'queued',
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1`,
+          [taskId],
+        );
+
+        console.log(
+          `Task ${taskId}: Created or reused ${childTasks.length} child tasks`,
+        );
+
+        // Step 4: Dispatch each child task to an available worker
+        console.log(
+          `Task ${taskId}: Dispatching ${childTasks.length} section subtasks`,
+        );
+
+        await dispatchPendingSubtasks(taskId);
+
+        // Do not dispatch the parent to a normal PDF worker
+        return {
+          taskId,
+          isDecomposed: true,
+          childTaskIds: childTasks.map((child) => child.id),
+        };
+      }
+
+      // Single-worker fallback when 0 or 1 valid sections are discovered
+      console.log(
+        `Task ${taskId}: Found ${discovery.sections.length} valid section(s); falling back to single-worker execution`,
       );
 
-      // Ensure the parent reflects the decomposition decision
-
-      // Ensure the parent reflects the decomposition decision
       await pool.query(
         `UPDATE tasks
-         SET is_decomposable = TRUE,
-             status = 'queued',
+         SET is_decomposable = FALSE,
+             subtasks = '[]'::jsonb,
              updated_at = CURRENT_TIMESTAMP
          WHERE id = $1`,
         [taskId],
       );
-
-      console.log(
-        `Task ${taskId}: Created or reused ${childTasks.length} child tasks`,
-      );
-
-      // Step 4: Dispatch each child task to an available worker
-      console.log(
-        `Task ${taskId}: Dispatching ${childTasks.length} section subtasks`,
-      );
-
-      await dispatchPendingSubtasks(taskId);
-
-      // Do not dispatch the parent to a normal PDF worker
-      return {
-        taskId,
-        isDecomposed: true,
-        childTaskIds: childTasks.map((child) => child.id),
-      };
-
     }
 
     // Reserve an available worker
     const worker = await reserveAvailableWorker(requiredCapabilities ?? []);
 
     if (!worker) {
-      throw new Error("No available workers");
+      const waitedMs = Date.now() - (job.timestamp || Date.now());
+      if (waitedMs < WORKER_WAIT_TIMEOUT_MS) {
+        console.log(
+          `Task ${taskId}: All matching workers busy; delaying dispatch by ${WORKER_WAIT_DELAY_MS}ms`,
+        );
+        await job.moveToDelayed(Date.now() + WORKER_WAIT_DELAY_MS, token);
+        throw new DelayedError("Waiting for an available worker");
+      }
+
+      throw new Error("Timed out waiting for an available worker");
     }
 
     try {
       // Dispatch task to the selected worker
       const workerJob = await addJobToWorker(worker.id, taskId, priority);
+
+      await pool.query(
+        `UPDATE tasks
+         SET status = 'queued',
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1
+           AND status = 'pending'`,
+        [taskId],
+      );
 
       console.log(`Task ${taskId} dispatched to ${worker.name}`);
 
@@ -221,6 +257,15 @@ taskOrchestrator.on("failed", async (job, error) => {
              SET status = 'failed',
                  updated_at = CURRENT_TIMESTAMP
              WHERE id = $1
+               AND status IN ('pending', 'queued')`,
+      [job.data.taskId],
+    );
+
+    await pool.query(
+      `UPDATE tasks
+             SET status = 'cancelled',
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE parent_task_id = $1
                AND status IN ('pending', 'queued')`,
       [job.data.taskId],
     );

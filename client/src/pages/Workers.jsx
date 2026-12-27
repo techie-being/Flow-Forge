@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/api.js";
 import { LoadMeter, Loading, Notice, StatusBadge, fmtDate, useLoad } from "../components/ui.jsx";
@@ -77,6 +77,13 @@ export default function Workers() {
   const { data: workers, error, loading, reload, setData } = useLoad(() => api.listWorkers(), []);
   const [flash, setFlash] = useState("");
   const [actionError, setActionError] = useState("");
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!document.hidden) reload(true);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [reload]);
 
   const replace = (w) => { setActionError(""); setData((l) => (l || []).map((x) => (x.id === w.id ? w : x))); };
 
