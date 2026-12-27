@@ -103,6 +103,10 @@ textarea { resize: vertical; }
 
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 0; }
 .facts dt { color: var(--muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
+.task-output { gap: 14px; }
+.task-output h3 { margin: 0 0 6px; font-size: 1rem; }
+.output-section { display: grid; gap: 4px; }
+.output-content { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .avatar { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; }
 
 /* auth */
