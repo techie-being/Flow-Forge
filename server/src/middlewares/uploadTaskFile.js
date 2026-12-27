@@ -3,6 +3,7 @@ import multer from "multer";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ApiError from "../utils/apiError.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,7 +35,7 @@ const fileFilter = (req, file, cb) => {
     if (file.mimetype === "application/pdf") {
         cb(null, true);
     } else {
-        cb(new Error("Only PDF files are allowed"), false);
+        cb(new ApiError(400, "Only PDF files are allowed"), false);
     }
 };
 
@@ -42,7 +43,7 @@ const uploadTaskFile = multer({
     storage,
     fileFilter,
     limits: {
-        fileSize: 5 * 1024 * 1024, // 10 MB
+        fileSize: 5 * 1024 * 1024, // 5 MB
         files: 1,
     },
 });

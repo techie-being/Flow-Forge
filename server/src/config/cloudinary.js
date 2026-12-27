@@ -50,7 +50,7 @@ const taskFileUploader = async (localFilePath) => {
         const response = await cloudinary.uploader.upload(
             localFilePath,
             {
-                resource_type: "image",
+                resource_type: "auto",
                 folder: "FlowForge/task-files",
             }
         );
@@ -70,5 +70,22 @@ const taskFileUploader = async (localFilePath) => {
     }
 };
 
+const destroyTaskFile = async (publicId) => {
+    if (!publicId) return { result: "not found" };
 
-export { cloudinaryUploader,taskFileUploader, cloudinary };
+    const imageRes = await cloudinary.uploader.destroy(publicId, {
+        resource_type: "image",
+    });
+
+    if (imageRes.result === "ok") {
+        return imageRes;
+    }
+
+    const rawRes = await cloudinary.uploader.destroy(publicId, {
+        resource_type: "raw",
+    });
+
+    return rawRes;
+};
+
+export { cloudinaryUploader, taskFileUploader, destroyTaskFile, cloudinary };

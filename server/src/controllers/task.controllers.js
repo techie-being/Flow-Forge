@@ -2,9 +2,9 @@ import asyncHandler from "../utils/asyncHandler.js";
 import ApiResponse from "../utils/apiResponse.js";
 import ApiError from "../utils/apiError.js";
 import { pool } from "../db/db.js";
-import { taskFileUploader, cloudinary } from "../config/cloudinary.js";
-import apiError from "../utils/apiError.js";
+import { taskFileUploader, destroyTaskFile } from "../config/cloudinary.js";
 import addTaskJob from "../services/taskQueue.service.js";
+import taskQueue from "../queues/task.queue.js";
 
 //potential change in future for reliability
 const createTask = asyncHandler(async (req, res) => {
@@ -16,15 +16,15 @@ const createTask = asyncHandler(async (req, res) => {
     const userId = req.user?.id;
 
     if (!userId) {
-      throw new apiError(401, "Unauthorized request");
+      throw new ApiError(401, "Unauthorized request");
     }
 
     if (typeof description !== "string" || !description.trim()) {
-      throw new apiError(400, "Please provide a valid task description");
+      throw new ApiError(400, "Please provide a valid task description");
     }
 
     if (!req.file) {
-      throw new apiError(400, "Please upload a PDF file");
+      throw new ApiError(400, "Please upload a PDF file");
     }
 
     // 1. Upload PDF to Cloudinary
@@ -59,7 +59,6 @@ const createTask = asyncHandler(async (req, res) => {
     taskCreated = true;
 
     // 3. Add task to BullMQ queue
-    // console.log(task.id);
     await addTaskJob(task.id);
 
     // 4. Return response
@@ -72,9 +71,7 @@ const createTask = asyncHandler(async (req, res) => {
     // Clean up Cloudinary only if task insertion failed
     if (uploadedFile?.public_id && !taskCreated) {
       try {
-        await cloudinary.uploader.destroy(uploadedFile.public_id, {
-          resource_type: "image",
-        });
+        await destroyTaskFile(uploadedFile.public_id);
       } catch (cleanupError) {
         console.error("Cloudinary cleanup failed:", cleanupError.message);
       }
@@ -88,7 +85,7 @@ const getUserTasks = asyncHandler(async (req, res) => {
   const userId = req.user?.id;
 
   if (!userId) {
-    throw new apiError(401, "Unauthorized request");
+    throw new ApiError(401, "Unauthorized request");
   }
 
   const result = await pool.query(
@@ -112,13 +109,13 @@ const getTaskById = asyncHandler(async (req, res) => {
   const taskId = Number(id);
 
   if (!Number.isInteger(taskId) || taskId <= 0) {
-    throw new apiError(400, "Invalid task ID");
+    throw new ApiError(400, "Invalid task ID");
   }
 
-  const userId = req.user.id;
+  const userId = req.user?.id;
 
   if (!userId) {
-    throw new apiError(404, "user not found");
+    throw new ApiError(401, "Unauthorized request");
   }
 
   const result = await pool.query(
@@ -146,11 +143,28 @@ const getTaskById = asyncHandler(async (req, res) => {
   const task = result.rows[0];
 
   if (!task) {
-    throw new apiError(404, "Task not found");
+    throw new ApiError(404, "Task not found");
   }
+
+  const childTasksResult = await pool.query(
+    `SELECT
+      id,
+      title,
+      status,
+      priority,
+      task_payload->>'sectionTitle' AS section_title,
+      created_at,
+      updated_at
+     FROM tasks
+     WHERE parent_task_id = $1
+       AND user_id = $2
+     ORDER BY id ASC`,
+    [taskId, userId],
+  );
 
   const taskResponse = {
     ...task,
+    childTasks: childTasksResult.rows,
     execution: task.execution_id
       ? {
           id: task.execution_id,
@@ -177,7 +191,7 @@ const deleteTask = asyncHandler(async (req, res) => {
   const taskId = Number(id);
 
   if (!Number.isInteger(taskId) || taskId <= 0) {
-    throw new apiError(400, "Invalid task ID");
+    throw new ApiError(400, "Invalid task ID");
   }
 
   const userId = req.user.id;
@@ -193,25 +207,32 @@ const deleteTask = asyncHandler(async (req, res) => {
   const task = result.rows[0];
 
   if (!task) {
-    throw new apiError(404, "Task not found");
+    throw new ApiError(404, "Task not found");
   }
 
   // Delete PDF from Cloudinary
   if (task.file_public_id) {
-    const cloudinaryResponse = await cloudinary.uploader.destroy(
-      task.file_public_id,
-      { resource_type: "image" },
-    );
+    const cloudinaryResponse = await destroyTaskFile(task.file_public_id);
 
     if (
       cloudinaryResponse.result !== "ok" &&
       cloudinaryResponse.result !== "not found"
     ) {
-      throw new apiError(500, "Failed to delete task file from Cloudinary");
+      throw new ApiError(500, "Failed to delete task file from Cloudinary");
     }
   }
 
-  // Delete task record from PostgreSQL
+  // Remove any pending BullMQ job for this task
+  try {
+    const queuedJob = await taskQueue.getJob(`task-${taskId}`);
+    if (queuedJob) {
+      await queuedJob.remove();
+    }
+  } catch (queueError) {
+    console.warn(`Could not remove queued job for task ${taskId}:`, queueError.message);
+  }
+
+  // Delete task record from PostgreSQL (cascades child tasks and executions)
   await pool.query(
     `DELETE FROM tasks
          WHERE id = $1 AND user_id = $2`,

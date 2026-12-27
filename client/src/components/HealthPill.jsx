@@ -19,7 +19,10 @@ export default function HealthPill() {
       <span>
         {label}
         {h && h.services && (
-          <small>API {h.services.api || "?"} · Database {h.services.database || "?"}</small>
+          <small>
+            API {h.services.api || "?"} · DB {h.services.database || "?"}
+            {h.services.redis ? ` · Redis ${h.services.redis}` : ""}
+          </small>
         )}
       </span>
     </button>

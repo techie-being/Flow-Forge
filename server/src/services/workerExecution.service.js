@@ -255,7 +255,7 @@ const aggregateParentTask = async (childTaskId) => {
   }
 };
 
-const executeTask = async ({ taskId, workerId, processor }) => {
+const executeTask = async ({ taskId, workerId, processor, willRetry = false }) => {
   let execution;
 
   try {
@@ -265,15 +265,20 @@ const executeTask = async ({ taskId, workerId, processor }) => {
     // 2. Recover previous interrupted executions
     await recoverStaleExecutions(taskId);
 
-    // 3. Create new execution record
-    execution = await createExecutionRecord(taskId, workerId);
-
-    // 4. Retrieve task details
+    // 3. Retrieve task details before creating a new execution attempt
     const task = await getTaskForExecution(taskId);
 
     if (!task) {
       throw new Error(`Task ${taskId} not found`);
     }
+
+    if (task.status === "cancelled") {
+      console.log(`Task ${taskId} was cancelled; skipping execution`);
+      return null;
+    }
+
+    // 4. Create new execution record
+    execution = await createExecutionRecord(taskId, workerId);
 
     await pool.query(
       `UPDATE tasks
@@ -286,8 +291,6 @@ const executeTask = async ({ taskId, workerId, processor }) => {
     // 5. Execute task
     const taskResult = await processor(task);
 
-    // 6. Save result
-    
     // 6. Save result
     const completedExecution = await completeExecution(
       execution.id,
@@ -321,10 +324,11 @@ const executeTask = async ({ taskId, workerId, processor }) => {
 
         await pool.query(
           `UPDATE tasks
-             SET status = 'failed',
+             SET status = $1,
                  updated_at = CURRENT_TIMESTAMP
-             WHERE id = $1`,
-          [taskId],
+             WHERE id = $2
+               AND status <> 'completed'`,
+          [willRetry ? "queued" : "failed", taskId],
         );
       } catch (updateError) {
         console.error(
@@ -335,7 +339,7 @@ const executeTask = async ({ taskId, workerId, processor }) => {
     }
     throw error;
   } finally {
-    // 7. Return worker to idle
+    // Return worker to idle
     try {
       await markWorkerIdle(workerId);
     } catch (error) {

@@ -3,6 +3,7 @@ import multer from "multer";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ApiError from "../utils/apiError.js";
 
 // Resolve the current file's directory in ES modules
 const __filename = fileURLToPath(import.meta.url);
@@ -47,7 +48,7 @@ const fileFilter = (req, file, cb) => {
         cb(null, true);
     } else {
         cb(
-            new Error("Only JPEG, PNG, WebP, and GIF images are allowed"),
+            new ApiError(400, "Only JPEG, PNG, WebP, and GIF images are allowed"),
             false
         );
     }
